@@ -3,7 +3,7 @@ pkgname=zcode-bin
 pkgver=3.2.5
 pkgrel=1
 pkgdesc="ZCode Desktop App - 简单、迅捷、氛围十足的 GLM 官方适配开发工具"
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url="https://zcode.z.ai"
 license=('custom')
 
@@ -22,8 +22,11 @@ optdepends=(
 provides=("zcode")
 conflicts=("zcode")
 
-source=("deb/ZCode-${pkgver}-linux-x64.deb") 
-sha256sums=('3af9128c974ffbf8d59cb3c666bb5a16be56a25842c74b0533747e5b4f2306d4')
+source_x86_64=("deb/ZCode-${pkgver}-linux-x64.deb")
+source_aarch64=("deb/ZCode-${pkgver}-linux-arm64.deb")
+# 校验和由 update.sh 下载后直接写入对应架构行；未在本机下载过的架构保持 SKIP。
+sha256sums_x86_64=('3af9128c974ffbf8d59cb3c666bb5a16be56a25842c74b0533747e5b4f2306d4')
+sha256sums_aarch64=('SKIP')
 
 prepare() {
   cd "${srcdir}"

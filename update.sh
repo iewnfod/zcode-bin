@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 #
-# update.sh — 自动检查并拉取 ZCode 官方 Linux x64 .deb 更新
+# update.sh — 自动检查并拉取 ZCode 官方 Linux .deb 更新（x64 / arm64）
 #
 # 工作流程：
-#   1. 抓取 ZCode 官网 SSR HTML，解析其中内嵌的发布列表，得到最新版本号
-#      及对应的 linux-x64 .deb 下载链接（托管于 cdn-zcode.z.ai）。
-#   2. 与 PKGBUILD 中的 pkgver 比较，存在更新时下载新包到 ./deb/，
-#      计算 sha256，并原地更新 PKGBUILD 的 pkgver 与 sha256sums。
-#   3. 清理 ./deb/ 中旧版本的 .deb，保持目录只含当前版本。
+#   1. 自动识别当前架构（x86_64→x64，aarch64→arm64）。
+#   2. 抓取 ZCode 官网 SSR HTML，解析其中内嵌的发布列表，得到最新版本号
+#      及对应的 .deb 下载链接（托管于 cdn-zcode.z.ai）。
+#   3. 与 PKGBUILD 中的 pkgver 比较，存在更新时下载新包到 ./deb/，
+#      计算 sha256，并原地更新 PKGBUILD 的 pkgver、对应架构的 source_*
+#      与 sha256sums_*。
+#   4. 清理 ./deb/ 中本架构旧版本的 .deb，保持目录只含当前版本。
 #
 # 用法：
 #   ./update.sh            # 检查并在有更新时执行更新
@@ -18,6 +20,27 @@
 #
 set -euo pipefail
 
+# ─── 工具函数 ──────────────────────────────────────────────────────────────
+log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+note() { printf '\033[1;36m  ->\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m!!>\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31m==> 错误:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# ─── 架构检测 ──────────────────────────────────────────────────────────────
+# uname -m   → pacman arch = ZCode 文件后缀映射：
+#   x86_64   → x86_64  / x64
+#   aarch64  → aarch64 / arm64
+machine_arch="$(uname -m)"
+case "$machine_arch" in
+  x86_64)  suffix='x64'   ;;
+  aarch64) suffix='arm64' ;;
+  *) die "不支持的架构：$machine_arch（仅支持 x86_64 / aarch64）" ;;
+esac
+parch="$machine_arch"   # pacman 架构名（= uname -m）
+# 转义给 BRE 正则用（值均为纯字母，当前无需转义，保留以便扩展）
+suffix_re="$suffix"
+log "架构：$parch（ZCode 后缀 linux-$suffix）"
+
 # ─── 配置 ──────────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKGBUILD="${SCRIPT_DIR}/PKGBUILD"
@@ -27,8 +50,8 @@ USER_AGENT="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Geck
 
 # 从官网 HTML 中提取版本号时所匹配的发布文件名片段，例如 ZCode-3.2.5
 VERSION_RE='ZCode-[0-9]+\.[0-9]+\.[0-9]+'
-# linux-x64 .deb 的下载链接正则（host 固定为 cdn-zcode.z.ai）
-DEB_URL_RE="https://cdn-zcode\.z\.ai/zcode/electron/releases/[0-9]+\.[0-9]+\.[0-9]+/ZCode-[0-9]+\.[0-9]+\.[0-9]+-linux-x64\.deb"
+# 当前架构对应的 .deb 下载链接正则（host 固定为 cdn-zcode.z.ai）
+DEB_URL_RE="https://cdn-zcode\.z\.ai/zcode/electron/releases/[0-9]+\.[0-9]+\.[0-9]+/ZCode-[0-9]+\.[0-9]+\.[0-9]+-linux-${suffix_re}\.deb"
 
 # ─── 参数解析 ──────────────────────────────────────────────────────────────
 FORCE=0
@@ -47,12 +70,6 @@ while getopts ":fnh" opt; do
       ;;
   esac
 done
-
-# ─── 工具函数 ──────────────────────────────────────────────────────────────
-log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-note() { printf '\033[1;36m  ->\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m!!>\033[0m %s\n' "$*" >&2; }
-die()  { printf '\033[1;31m==> 错误:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # 依赖自检
 for dep in curl grep sed sort sha256sum; do
@@ -83,15 +100,15 @@ mapfile -t versions < <(printf '%s\n' "$html" \
 latest="${versions[-1]}"
 note "官网最新版本：$latest"
 
-# 从 HTML 中提取最新版本对应的 linux-x64 .deb 直链
+# 从 HTML 中提取最新版本对应的 linux-${suffix} .deb 直链
 download_url="$(printf '%s\n' "$html" \
   | command grep -oE "$DEB_URL_RE" \
-  | command grep -F "ZCode-${latest}-linux-x64.deb" \
+  | command grep -F "ZCode-${latest}-linux-${suffix}.deb" \
   | head -n1)"
 
 # 兜底：官网未直接给出该链接时，按既定规则拼装（cdn 路径稳定）
 if [[ -z "$download_url" ]]; then
-  download_url="https://cdn-zcode.z.ai/zcode/electron/releases/${latest}/ZCode-${latest}-linux-x64.deb"
+  download_url="https://cdn-zcode.z.ai/zcode/electron/releases/${latest}/ZCode-${latest}-linux-${suffix}.deb"
   warn "未在页面中找到直链，使用推断 URL：$download_url"
 fi
 note "下载链接：$download_url"
@@ -131,7 +148,7 @@ else
 fi
 
 # ─── 3. 下载新包到 ./deb/ ──────────────────────────────────────────────────
-deb_file="${DEB_DIR}/ZCode-${latest}-linux-x64.deb"
+deb_file="${DEB_DIR}/ZCode-${latest}-linux-${suffix}.deb"
 log "下载 .deb 到 $deb_file"
 # 先写到临时文件，成功后再原子替换，避免半成品
 tmp_file="${deb_file}.part"
@@ -149,35 +166,40 @@ fi
 sha256="$(sha256sum "$deb_file" | awk '{print $1}')"
 note "sha256：$sha256"
 
-# ─── 4. 更新 PKGBUILD（pkgver + sha256sums）────────────────────────────────
+# ─── 4. 更新 PKGBUILD（pkgver + 当前架构的 sha256sums_${parch}）──────────────
 log "更新 PKGBUILD"
 
-# pkgver：仅替换首个匹配行，保留其余内容
-# 注意 source=() 引用 ${pkgver}，因此文件名会自动跟随，无需单独改 source 行
+# pkgver：仅替换首个匹配行。
+# 注意 source_${parch}=() 引用 ${pkgver}，因此文件名会自动跟随，无需单独改 source 行。
 if command grep -qE '^pkgver=' "$PKGBUILD"; then
-  # 使用临时文件 + sed -i 替换，兼容 GNU 与 BSD sed
+  # 使用临时变量 + sed 替换，兼容 GNU 与 BSD sed
   new_pkgbuild="$(sed -E "0,/^pkgver=.*/ s//pkgver=${latest}/" "$PKGBUILD")"
 else
   die "PKGBUILD 中找不到 pkgver= 行"
 fi
 
-# sha256sums：替换其内容为新的校验和。支持多种写法：
-#   sha256sums=('...')   sha256sums="..."   sha256sums=(...)
-if printf '%s\n' "$new_pkgbuild" | command grep -qE '^sha256sums='; then
+# sha256sums_${parch}：只更新当前架构的校验和，保留另一架构不动。
+# 支持多种写法：sha256sums_x86_64=('...') / ="..." / =(...)
+sums_line="sha256sums_${parch}"
+if printf '%s\n' "$new_pkgbuild" | command grep -qE "^${sums_line}="; then
   new_pkgbuild="$(printf '%s\n' "$new_pkgbuild" \
-    | sed -E "0,/^sha256sums=.*/ s//sha256sums=('${sha256}')/")"
+    | sed -E "0,/^${sums_line}=.*/ s//${sums_line}=('${sha256}')/")"
 else
-  # 无 sha256sums 行则在 source 行之后追加
-  new_pkgbuild="$(printf '%s\n' "$new_pkgbuild" \
-    | sed -E "/^source=/ a sha256sums=('${sha256}')")"
+  # 无对应架构的 sha256sums 行，则在 source_${parch}= 行之后追加
+  if printf '%s\n' "$new_pkgbuild" | command grep -qE "^source_${parch}="; then
+    new_pkgbuild="$(printf '%s\n' "$new_pkgbuild" \
+      | sed -E "/^source_${parch}=/ a ${sums_line}=('${sha256}')")"
+  else
+    die "PKGBUILD 中找不到 ${sums_line}= 或 source_${parch}= 行"
+  fi
 fi
 
 printf '%s\n' "$new_pkgbuild" > "$PKGBUILD"
-note "已写入 pkgver=${latest} 与 sha256sums=('${sha256}')"
+note "已写入 pkgver=${latest} 与 ${sums_line}=('${sha256}')"
 
-# ─── 5. 清理旧版本 .deb ────────────────────────────────────────────────────
+# ─── 5. 清理旧版本 .deb（仅本架构）────────────────────────────────────────
 shopt -s nullglob
-for old in "$DEB_DIR"/ZCode-*-linux-x64.deb; do
+for old in "$DEB_DIR"/ZCode-*-linux-${suffix}.deb; do
   [[ "$old" == "$deb_file" ]] && continue
   warn "移除旧版本包：$(basename "$old")"
   rm -f "$old"

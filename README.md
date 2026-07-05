@@ -1,6 +1,6 @@
 # zcode-bin
 
-非官方的 [ZCode](https://zcode.z.ai) 桌面端 Linux x64 打包脚本，基于 Arch Linux 的 [makepkg](https://wiki.archlinux.org/title/Creating_packages) 流程，把官方 `.deb` 包重新打包为可被 `pacman` 管理的 `zcode-bin` 包。
+非官方的 [ZCode](https://zcode.z.ai) 桌面端 Linux 打包脚本（支持 **x86_64** 与 **aarch64**），基于 Arch Linux 的 [makepkg](https://wiki.archlinux.org/title/Creating_packages) 流程，把官方 `.deb` 包重新打包为可被 `pacman` 管理的 `zcode-bin` 包。
 
 > ZCode 是基于 GLM 的官方适配开发工具。本项目与官方无任何隶属关系，仅做打包封装，便于在 Arch / CachyOS 等 rolling 发行版上安装与随系统升级。
 
@@ -16,21 +16,26 @@
 
 本项目用一组脚本把这套流程自动化：
 
-1. **自动检查官网最新版本**，按需下载 linux-x64 `.deb`；
-2. **原地更新 PKGBUILD** 的版本号与 sha256；
-3. **一键重新打包并通过 pacman 安装**，让 ZCode 像 AUR 包一样被管理。
+1. **自动识别架构**（`x86_64`→`x64`、`aarch64`→`arm64`）；
+2. **自动检查官网最新版本**，下载对应架构的 `.deb`；
+3. **原地更新 PKGBUILD** 的版本号与对应架构的 sha256；
+4. **一键重新打包并通过 pacman 安装**，让 ZCode 像 AUR 包一样被管理。
+
+## 支持的架构
+
+| `uname -m` | pacman 架构 | ZCode 文件后缀 |
+|---|---|---|
+| `x86_64` | `x86_64` | `linux-x64` |
+| `aarch64` | `aarch64` | `linux-arm64` |
+
+脚本启动时会自动识别架构并选择对应的 `.deb`；运行在不支持的架构上会报错退出。
+
+> 注意：`PKGBUILD` 同时声明了两架构的 `source_*` / `sha256sums_*`。未在本机下载过的架构，其校验和保持 `SKIP`，在对应机器上首次运行 `./update.sh` 后会被填入真实值。**不要手动运行 `updpkgsums`** —— 它会删除非当前架构的校验和行，本项目的 `update.sh` 已直接写入正确校验和。
 
 ## 依赖
 
 - Arch Linux（或兼容发行版，如 CachyOS），需要 `pacman` / `makepkg`
-- `updpkgsums`（来自 [`pacman-contrib`](https://archlinux.org/packages/extra/x86_64/pacman-contrib/)）
 - `curl`、`grep`、`sed`、`sort`、`sha256sum`（核心工具，通常已预装）
-
-安装依赖：
-
-```bash
-sudo pacman -S --needed pacman-contrib
-```
 
 ## 快速开始
 
@@ -64,10 +69,11 @@ cd zcode-bin
 
 工作流程：
 
-1. 抓取 [zcode.z.ai/cn](https://zcode.z.ai/cn) 页面，解析其中内嵌的发布列表，得到最新版本号与对应 linux-x64 `.deb` 直链；
-2. 与 PKGBUILD 中的 `pkgver` 比较，存在更新时下载新包到 `./deb/`，计算 sha256，并原地更新 PKGBUILD 的 `pkgver` 与 `sha256sums`；
-3. 清理 `./deb/` 中旧版本的 `.deb`，保持目录只含当前版本；
-4. 询问是否立即运行 `install.sh`。
+1. 识别当前架构（`x86_64`→`x64`，`aarch64`→`arm64`）；
+2. 抓取 [zcode.z.ai/cn](https://zcode.z.ai/cn) 页面，解析其中内嵌的发布列表，得到最新版本号与对应架构 `.deb` 直链；
+3. 与 PKGBUILD 中的 `pkgver` 比较，存在更新时下载新包到 `./deb/`，计算 sha256，并原地更新 PKGBUILD 的 `pkgver` 与 **当前架构**的 `sha256sums_*`；
+4. 清理 `./deb/` 中本架构旧版本的 `.deb`；
+5. 询问是否立即运行 `install.sh`。
 
 ### install.sh — 打包并安装
 
@@ -80,17 +86,16 @@ cd zcode-bin
 它内部执行：
 
 ```bash
-updpkgsums && makepkg -si
+makepkg -si
 ```
 
-- `updpkgsums` —— 用实际下载的 `.deb` 刷新 `sha256sums`；
-- `makepkg -si` —— 构建包并以 `sudo` 安装（会提示输入密码）。
+校验和已由 `update.sh` 直接写入 PKGBUILD 对应架构行，故不再使用 `updpkgsums`（它会误删另一架构的校验和行）。`makepkg -si` 构建包并以 `sudo` 安装（会提示输入密码）。
 
 **安装成功后会自动清理** makepkg 产生的临时文件：
 
 - `src/` —— 解包工作目录
 - `pkg/` —— 打包暂存目录
-- `zcode-bin-<pkgver>-<pkgrel>-x86_64.pkg.tar.*` —— 生成的包文件（含可能的 `.sig`）
+- `zcode-bin-<pkgver>-<pkgrel>-<arch>.pkg.tar.*` —— 生成的包文件（含可能的 `.sig`）
 
 > 若打包或安装失败，`src/` 会被保留以便排查。
 

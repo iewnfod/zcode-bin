@@ -51,7 +51,9 @@ USER_AGENT="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Geck
 # 从官网 HTML 中提取版本号时所匹配的发布文件名片段，例如 ZCode-3.2.5
 VERSION_RE='ZCode-[0-9]+\.[0-9]+\.[0-9]+'
 # 当前架构对应的 .deb 下载链接正则（host 固定为 cdn-zcode.z.ai）
-DEB_URL_RE="https://cdn-zcode\.z\.ai/zcode/electron/releases/[0-9]+\.[0-9]+\.[0-9]+/ZCode-[0-9]+\.[0-9]+\.[0-9]+-linux-${suffix_re}\.deb"
+# 注意 3.3.6 起官网 CDN 路径新增了一层 linux-${suffix}/ 子目录：
+#   .../releases/<ver>/linux-x64/ZCode-<ver>-linux-x64.deb
+DEB_URL_RE="https://cdn-zcode\.z\.ai/zcode/electron/releases/[0-9]+\.[0-9]+\.[0-9]+/linux-${suffix_re}/ZCode-[0-9]+\.[0-9]+\.[0-9]+-linux-${suffix_re}\.deb"
 
 # ─── 参数解析 ──────────────────────────────────────────────────────────────
 FORCE=0
@@ -101,14 +103,16 @@ latest="${versions[-1]}"
 note "官网最新版本：$latest"
 
 # 从 HTML 中提取最新版本对应的 linux-${suffix} .deb 直链
+# 末尾 || true 必需：set -e + pipefail 下，grep 无匹配会返回 1，
+# 令整个命令替换失败而静默退出脚本。这里吞掉该失败，交由下方兜底处理。
 download_url="$(printf '%s\n' "$html" \
   | command grep -oE "$DEB_URL_RE" \
   | command grep -F "ZCode-${latest}-linux-${suffix}.deb" \
-  | head -n1)"
+  | head -n1 || true)"
 
 # 兜底：官网未直接给出该链接时，按既定规则拼装（cdn 路径稳定）
 if [[ -z "$download_url" ]]; then
-  download_url="https://cdn-zcode.z.ai/zcode/electron/releases/${latest}/ZCode-${latest}-linux-${suffix}.deb"
+  download_url="https://cdn-zcode.z.ai/zcode/electron/releases/${latest}/linux-${suffix}/ZCode-${latest}-linux-${suffix}.deb"
   warn "未在页面中找到直链，使用推断 URL：$download_url"
 fi
 note "下载链接：$download_url"
